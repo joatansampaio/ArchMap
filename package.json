@@ -1,6 +1,7 @@
 {
 	"name": "archmap",
 	"private": true,
+	"license": "MIT",
 	"description": "Find architecture gaps, shallow modules and OOP problems in a C# solution",
 	"scripts": {
 		"map": "dotnet run --project . -c Release --",

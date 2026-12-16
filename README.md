@@ -147,3 +147,7 @@ A profile changes how ArchMap reads one solution. Use one when the general rules
 ## For AI agents
 
 `AGENTS.md` says how to judge findings and how to change the tool.
+
+## License
+
+MIT. See `LICENSE`.
