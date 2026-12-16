@@ -130,7 +130,22 @@ public class Workspace {
 	public string Commit { get; init; } = "";
 	public Graph Graph { get; init; } = null!;
 	public Analyzer Analyzer { get; init; } = null!;
-	public string Page { get; init; } = "";
+	/// The scan data the page carries, kept so the page can be built again without a scan.
+	public string GraphJson { get; init; } = "";
+
+	/// The map page: the viewer files read from disk now, with this scan's data. The server
+	/// builds it on every request, so a browser refresh shows viewer changes without a Rescan.
+	public string Page() => BuildPage(ToolDir, Profile.Name, GraphJson);
+
+	static string BuildPage(string toolDir, string name, string graphJson) {
+		var viewer = Path.Combine(toolDir, "viewer");
+		return File.ReadAllText(Path.Combine(viewer, "index.html"))
+			.Replace("__NAME__", System.Net.WebUtility.HtmlEncode(name))
+			.Replace("/*__CSS__*/", File.ReadAllText(Path.Combine(viewer, "viewer.css")))
+			.Replace("/*__D3__*/", File.ReadAllText(Path.Combine(toolDir, "node_modules", "d3", "dist", "d3.min.js")))
+			.Replace("/*__GRAPH__*/", "window.ARCH_GRAPH = " + graphJson + ";")
+			.Replace("/*__JS__*/", File.ReadAllText(Path.Combine(viewer, "viewer.js")));
+	}
 
 	public string RulesDir => Path.Combine(DataDir, "rules");
 
@@ -155,13 +170,8 @@ public class Workspace {
 		File.WriteAllText(Path.Combine(outDir, "graph.json"), graph.ToJson(commit, withEvidence: true));
 		File.WriteAllText(Path.Combine(outDir, "arch-report.json"), report.ToJson(commit));
 		File.WriteAllText(Path.Combine(outDir, "arch-report.md"), report.ToMarkdown(commit));
-		var viewer = Path.Combine(toolDir, "viewer");
-		var page = File.ReadAllText(Path.Combine(viewer, "index.html"))
-			.Replace("__NAME__", System.Net.WebUtility.HtmlEncode(profile.Name))
-			.Replace("/*__CSS__*/", File.ReadAllText(Path.Combine(viewer, "viewer.css")))
-			.Replace("/*__D3__*/", File.ReadAllText(Path.Combine(toolDir, "node_modules", "d3", "dist", "d3.min.js")))
-			.Replace("/*__GRAPH__*/", "window.ARCH_GRAPH = " + graph.ToJson(commit, withEvidence: false) + ";")
-			.Replace("/*__JS__*/", File.ReadAllText(Path.Combine(viewer, "viewer.js")));
+		var graphJson = graph.ToJson(commit, withEvidence: false);
+		var page = BuildPage(toolDir, profile.Name, graphJson);
 		var htmlPath = Path.Combine(outDir, "arch-map.html");
 		File.WriteAllText(htmlPath, page);
 
@@ -178,7 +188,7 @@ public class Workspace {
 			Commit = commit,
 			Graph = graph,
 			Analyzer = new Analyzer(graph, cs, commit),
-			Page = page,
+			GraphJson = graphJson,
 		};
 	}
 

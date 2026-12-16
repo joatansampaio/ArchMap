@@ -42,7 +42,7 @@ The scan cannot see dependency injection, reflection, SQL built at runtime, casc
 | --- | --- |
 | `Profile.cs` | Finds the solution, reads its `.sln` or `.slnx`, picks projects, leaves out test projects, and loads profile files from `<data>/profiles/`. |
 | `CSharpScan.cs` | One Roslyn compilation of all projects. Types, links, messages, actor sends, and table use (SQL text, NPoco, Dapper, Entity Framework). |
-| `Graph.cs` | The tree of projects, folders and classes, and the links between classes. |
+| `Graph.cs` | The tree of projects, namespaces and classes, and the links between classes. |
 | `ClassFacts.cs` | For each class: methods, complexity, cohesion (LCOM4 groups), and the members that other classes use. |
 | `Analysis.cs` | Module depth and class, class measures and flags. All limits are constants at the top. |
 | `Problems.cs` | The problem list that the page and `--problems` show. Start here to change a check. |
@@ -72,7 +72,7 @@ dotnet build -c Release      # warnings fail the build
 pnpm serve                   # http://127.0.0.1:8765/
 ```
 
-- A C# change needs a build and a server restart. A change in `viewer/` needs **Rescan** or a restart, because the scan builds the page.
+- A C# change needs a build and a server restart. A change in `viewer/` shows on a browser refresh: the server builds the page from `viewer/` on every request.
 - There are no unit tests yet. Before you call a change done:
   1. Save `pnpm map --repo <solution> --problems` from before the change.
   2. Run it again after the change, and explain each line that changed.

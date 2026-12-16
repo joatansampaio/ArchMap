@@ -54,6 +54,13 @@ public class CSharpScan {
 	public Dictionary<Node, ClassFacts> Classes { get; } = new();
 	/// Every distinct use of a type or of one of its members from another type, with the first place it happens.
 	public List<MemberUse> MemberUses { get; } = new();
+	/// Every type off the map that each class uses, once per class and type.
+	public List<OutsideUse> OutsideUses { get; } = new();
+	/// The types in each class's surface, once per member and type.
+	public List<Exposure> Exposures { get; } = new();
+	/// Classes marked [AiContractedModule], and what their checks found.
+	public List<ContractModule> ContractModules { get; } = new();
+	public List<Problem> ContractProblems { get; private set; } = new();
 	/// The C# entity that maps each table ([TableName] or the same name). Its module owns the table.
 	public Dictionary<string, Node> TableEntities { get; } = new(StringComparer.OrdinalIgnoreCase);
 	/// Every table read and write, each with its place and, for SQL, the whole statement text.
@@ -81,7 +88,7 @@ public class CSharpScan {
 			sourceTrees.Select(t => t.Tree).Append(usings),
 			References(),
 			new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable));
-		Console.WriteLine($"  parsed {sourceTrees.Count} source files from {_profile.Projects.Count} project(s){(_profile.SkippedTests.Count > 0 ? $"; left out tests: {string.Join(", ", _profile.SkippedTests)}" : "")}");
+		Console.WriteLine($"  parsed {sourceTrees.Count} source files from {_profile.Projects.Count} project(s){(_profile.SkippedTests.Count > 0 ? $"; left out tests: {string.Join(", ", _profile.SkippedTests)}" : "")}{(_profile.SkippedAnalyzers.Count > 0 ? $"; left out analyzers: {string.Join(", ", _profile.SkippedAnalyzers)}" : "")}");
 
 		ReadEntityFramework(compilation, sourceTrees.Select(t => t.Tree));
 		DeclareTypes(compilation, sourceTrees);
@@ -91,6 +98,7 @@ public class CSharpScan {
 		Parallel.For(0, sourceTrees.Count, i => results[i] = ScanTree(compilation.GetSemanticModel(sourceTrees[i].Tree), sourceTrees[i].Tree));
 
 		Apply([.. results]);
+		ContractProblems = AiContract.Check(this, _graph);
 	}
 
 	/// Every table and view that a SQL script creates. The profile names the schema folders;
@@ -218,14 +226,12 @@ public class CSharpScan {
 			.OfType<MemberDeclarationSyntax>()
 			.Where(n => n is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax);
 
-	/// Creates one node per top-level type, placed by folder. Nested types fold into their parent.
+	/// Creates one node per top-level type, placed by project and then namespace. Nested types fold
+	/// into their parent.
 	void DeclareTypes(CSharpCompilation compilation, List<(SyntaxTree Tree, string Prefix)> trees) {
+		var rootNamespaces = _profile.Projects.ToDictionary(p => p.Prefix, RootNamespace);
 		foreach (var (tree, prefix) in trees) {
 			var model = compilation.GetSemanticModel(tree);
-			var project = _profile.Projects.First(p => p.Prefix == prefix).Dir;
-			var relative = Path.GetRelativePath(project, tree.FilePath).Replace('\\', '/');
-			var folder = Path.GetDirectoryName(relative)?.Replace('\\', '/');
-			var groupPath = string.IsNullOrEmpty(folder) ? $"{prefix}/(root)" : $"{prefix}/{folder}";
 			var repoRelative = Path.GetRelativePath(_root, tree.FilePath).Replace('\\', '/');
 
 			foreach (var decl in TopLevelTypes(tree.GetRoot())) {
@@ -236,10 +242,13 @@ public class CSharpScan {
 				var loc = lines.EndLinePosition.Line - lines.StartLinePosition.Line + 1;
 				if (!_types.TryGetValue(symbol, out var node)) {
 					var name = symbol.Arity > 0 ? $"{symbol.Name}<{symbol.Arity}>" : symbol.Name;
-					node = _graph.Leaf($"{groupPath}/{name}", KindOf(symbol));
+					node = _graph.Leaf($"{prefix}/{NamespacePath(symbol, rootNamespaces[prefix])}/{name}", KindOf(symbol));
 					node.File = repoRelative;
 					node.Detail = symbol.ContainingNamespace?.ToDisplayString();
 					_types[symbol] = node;
+					if (ContractModule.Read(symbol, node, prefix, FullName) is { } module) {
+						ContractModules.Add(module);
+					}
 					if (TableFor(symbol) is { } table && (symbol.Name.Equals(table, StringComparison.OrdinalIgnoreCase) || !TableEntities.ContainsKey(table))) {
 						TableEntities[table] = node;
 					}
@@ -249,6 +258,22 @@ public class CSharpScan {
 			}
 		}
 		Console.WriteLine($"  declared {_types.Count} types");
+	}
+
+	/// The project's root namespace: its RootNamespace setting, else the name .NET gives it by default.
+	static string RootNamespace(SourceProject project) {
+		var csproj = Path.Combine(project.Dir, project.Name + ".csproj");
+		var match = File.Exists(csproj) ? Regex.Match(File.ReadAllText(csproj), @"<RootNamespace>\s*([^<\s]+)\s*</RootNamespace>") : null;
+		return match is { Success: true } ? match.Groups[1].Value : project.Name.Replace('-', '_');
+	}
+
+	/// Where a type goes inside its project: its namespace without the project's root namespace, one
+	/// level per part. A type in the root namespace (or none) goes under (root); one in a namespace
+	/// outside the root keeps its whole namespace.
+	static string NamespacePath(INamedTypeSymbol symbol, string root) {
+		var ns = symbol.ContainingNamespace is { IsGlobalNamespace: false } n ? n.ToDisplayString() : "";
+		var rest = ns == root ? "" : ns.StartsWith(root + ".") ? ns[(root.Length + 1)..] : ns;
+		return rest == "" ? "(root)" : rest.Replace('.', '/');
 	}
 
 	static string KindOf(INamedTypeSymbol symbol) {
@@ -276,6 +301,8 @@ public class CSharpScan {
 		public List<(Node From, string Table, bool Write, Evidence At, string? Sql)> TableUses { get; } = new();
 		public List<ClassFacts> Facts { get; } = new();
 		public Dictionary<(Node From, Node Target, string Member), Evidence> MemberUses { get; } = new();
+		public Dictionary<(Node From, string Type), Evidence> OutsideUses { get; } = new();
+		public Dictionary<(Node From, string Member, string Type), (Node? Target, Evidence At)> Exposures { get; } = new();
 	}
 
 	TreeResult ScanTree(SemanticModel model, SyntaxTree tree) {
@@ -291,6 +318,7 @@ public class CSharpScan {
 			ClassFacts.Collect(facts, model, decl, self, EvidenceAt);
 			result.Facts.Add(facts);
 			ScanReferences(model, decl, from, result);
+			ScanSurface(model, decl, from, result);
 			ScanHandlers(model, decl, from, result);
 			ScanInvocations(model, decl, from, result);
 			ScanEntityFramework(model, decl, from, result);
@@ -302,6 +330,9 @@ public class CSharpScan {
 	void ScanReferences(SemanticModel model, SyntaxNode decl, Node from, TreeResult result) {
 		foreach (var name in decl.DescendantNodes().OfType<SimpleNameSyntax>()) {
 			var info = model.GetSymbolInfo(name);
+			if (NodeFor(info) is null && OutsideType(info) is { } outside) {
+				result.OutsideUses.TryAdd((from, FullName(outside)), EvidenceAt(name));
+			}
 			if (NodeFor(info) is { } target && target != from) {
 				var symbol = info.Symbol ?? info.CandidateSymbols.FirstOrDefault();
 				// Operations (methods, constructors) are named one by one; reading a type's state is
@@ -325,6 +356,127 @@ public class CSharpScan {
 					}
 				}
 			}
+		}
+	}
+
+	/// The type a name stands for, or whose member it names, when that type is not on the map.
+	INamedTypeSymbol? OutsideType(SymbolInfo info) {
+		var symbol = info.Symbol ?? (info.CandidateSymbols.Length == 1 ? info.CandidateSymbols[0] : null);
+		var type = symbol switch {
+			INamedTypeSymbol t => t,
+			IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol => symbol.ContainingType,
+			_ => null,
+		};
+		// An anonymous type is the class's own, so it does not count.
+		var top = TopType(type);
+		return top is { TypeKind: not TypeKind.Error, IsAnonymousType: false } && !_types.ContainsKey(top) ? top : null;
+	}
+
+	static readonly SymbolDisplayFormat FullNameFormat = new(typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
+
+	/// A type's full name without generic arguments, such as System.Collections.Generic.List.
+	/// A tuple is named for its .NET type, System.ValueTuple.
+	static string FullName(INamedTypeSymbol type) => type.IsTupleType ? "System.ValueTuple" : type.ToDisplayString(FullNameFormat);
+
+	// Serialized members that count as surface: the same as the AI contract analyzer, so ArchMap and the build agree.
+	static readonly HashSet<string> SerializeAttributes = ["JsonInclude", "JsonExtensionData"];
+
+	/// Records the types in the class's surface: base types and interfaces, primary constructor
+	/// parameters, and the signatures of public and protected members and of serialized ones.
+	void ScanSurface(SemanticModel model, SyntaxNode decl, Node from, TreeResult result) {
+		void Add(string member, ITypeSymbol? type, SyntaxNode at) {
+			foreach (var t in TypesIn(type)) {
+				var top = TopType(t);
+				if (top == null || top.TypeKind == TypeKind.Error || top.IsAnonymousType || top.SpecialType != SpecialType.None) {
+					continue;
+				}
+				result.Exposures.TryAdd((from, member, FullName(top)), (_types.GetValueOrDefault(top), EvidenceAt(at)));
+			}
+		}
+		static bool Shown(ISymbol s) => s.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal
+			|| s.GetAttributes().Any(a => a.AttributeClass is { } c && SerializeAttributes.Contains(c.Name.Replace("Attribute", "")));
+
+		foreach (var node in decl.DescendantNodesAndSelf(n => n is TypeDeclarationSyntax)) {
+			switch (node) {
+				case TypeDeclarationSyntax t when model.GetDeclaredSymbol(t) is INamedTypeSymbol type: {
+					if (t.BaseList != null) {
+						Add($"{type.Name} base types", type.TypeKind == TypeKind.Class ? type.BaseType : null, t.BaseList);
+						foreach (var i in type.Interfaces) {
+							Add($"{type.Name} base types", i, t.BaseList);
+						}
+					}
+					foreach (var tp in type.TypeParameters) {
+						foreach (var c in tp.ConstraintTypes) {
+							Add($"{type.Name}<{tp.Name}> constraint", c, t);
+						}
+					}
+					foreach (var p in t.ParameterList?.Parameters ?? []) {
+						Add($"{type.Name}({p.Identifier.Text})", (model.GetDeclaredSymbol(p) as IParameterSymbol)?.Type, p);
+					}
+					break;
+				}
+				case DelegateDeclarationSyntax d when model.GetDeclaredSymbol(d) is INamedTypeSymbol { DelegateInvokeMethod: { } invoke } del && Shown(del):
+					Add(del.Name, invoke.ReturnType, d);
+					foreach (var p in invoke.Parameters) {
+						Add(del.Name, p.Type, d);
+					}
+					break;
+				case BaseFieldDeclarationSyntax f:
+					foreach (var v in f.Declaration.Variables) {
+						if (model.GetDeclaredSymbol(v) is { } field && Shown(field)) {
+							Add($"{field.ContainingType.Name}.{field.Name}", field switch { IFieldSymbol x => x.Type, IEventSymbol x => x.Type, _ => null }, f);
+						}
+					}
+					break;
+				case MemberDeclarationSyntax m and not BaseTypeDeclarationSyntax when model.GetDeclaredSymbol(m) is { } member && Shown(member): {
+					var label = member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? $"new {member.ContainingType.Name}" : $"{member.ContainingType.Name}.{member.Name}";
+					switch (member) {
+						case IMethodSymbol method:
+							Add(label, method.ReturnsVoid ? null : method.ReturnType, m);
+							foreach (var p in method.Parameters) {
+								Add(label, p.Type, m);
+							}
+							foreach (var c in method.TypeParameters.SelectMany(tp => tp.ConstraintTypes)) {
+								Add(label, c, m);
+							}
+							break;
+						case IPropertySymbol property:
+							Add(label, property.Type, m);
+							foreach (var p in property.Parameters) {
+								Add(label, p.Type, m);
+							}
+							break;
+						case IEventSymbol e:
+							Add(label, e.Type, m);
+							break;
+					}
+					break;
+				}
+			}
+		}
+	}
+
+	/// A type and every type inside it: array elements and generic arguments, all the way down.
+	static IEnumerable<ITypeSymbol> TypesIn(ITypeSymbol? type) {
+		switch (type) {
+			case null or ITypeParameterSymbol:
+				yield break;
+			case IArrayTypeSymbol array:
+				foreach (var t in TypesIn(array.ElementType)) {
+					yield return t;
+				}
+				yield break;
+			case IPointerTypeSymbol pointer:
+				foreach (var t in TypesIn(pointer.PointedAtType)) {
+					yield return t;
+				}
+				yield break;
+			case INamedTypeSymbol named:
+				yield return named;
+				foreach (var t in named.TypeArguments.SelectMany(TypesIn)) {
+					yield return t;
+				}
+				yield break;
 		}
 	}
 
@@ -526,6 +678,19 @@ public class CSharpScan {
 		foreach (var ((from, target, member), at) in results.SelectMany(r => r.MemberUses)) {
 			if (seen.Add((from, target, member))) {
 				MemberUses.Add(new MemberUse(from, target, member, at));
+			}
+		}
+
+		var outside = new HashSet<(Node, string)>();
+		foreach (var ((from, type), at) in results.SelectMany(r => r.OutsideUses)) {
+			if (outside.Add((from, type))) {
+				OutsideUses.Add(new OutsideUse(from, type, at));
+			}
+		}
+		var exposed = new HashSet<(Node, string, string)>();
+		foreach (var ((from, member, type), (target, at)) in results.SelectMany(r => r.Exposures)) {
+			if (exposed.Add((from, member, type))) {
+				Exposures.Add(new Exposure(from, member, type, target, at));
 			}
 		}
 

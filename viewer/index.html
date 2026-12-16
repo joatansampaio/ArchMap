@@ -19,15 +19,43 @@
 				<button id="results-close" title="Close">×</button>
 				<div id="results-body"></div>
 			</section>
-			<p id="hint">Scroll to zoom · drag to pan · click a bubble to zoom to it · click empty space or press Esc to zoom out · right-click to hide · ctrl-click to pick · hover to trace connections</p>
+			<button id="hint" title="Show the keyboard and mouse shortcuts">? – shortcuts</button>
+			<div id="shortcuts" hidden>
+				<div class="shortcuts-card" role="dialog" aria-labelledby="shortcuts-title">
+					<div class="section-head"><h2 id="shortcuts-title">Shortcuts</h2><button class="section-close" id="shortcuts-close" title="Close (Esc)">×</button></div>
+					<h3>Keys</h3>
+					<dl>
+						<dt><kbd>?</kbd></dt><dd>Show or close this list</dd>
+						<dt><kbd>Esc</kbd></dt><dd>Close this list, zoom out, or leave the problem view</dd>
+						<dt><kbd>U</kbd></dt><dd>Put back the last bubble you hid</dd>
+						<dt><kbd>9</kbd></dt><dd>Deepest detail</dd>
+					</dl>
+					<h3>Mouse</h3>
+					<dl>
+						<dt>Scroll</dt><dd>Zoom</dd>
+						<dt>Drag</dt><dd>Pan</dd>
+						<dt>Click a bubble</dt><dd>Zoom to it</dd>
+						<dt>Click empty space</dt><dd>Zoom out</dd>
+						<dt>Right-click</dt><dd>Hide a bubble</dd>
+						<dt>Ctrl-click</dt><dd>Pick a bubble</dd>
+						<dt>Hover</dt><dd>Trace its connections</dd>
+					</dl>
+					<p class="muted">Keys do nothing while you type in a field.</p>
+				</div>
+			</div>
 		</main>
 		<aside id="panel">
 			<header>
-				<h1>__NAME__ architecture map</h1>
+				<div class="panel-head">
+					<h1>__NAME__ architecture map</h1>
+					<button id="rescan" title="Scan the code again after you change it (about 30 s)">Rescan</button>
+					<button id="sections-btn" title="Choose the sections this panel shows" aria-haspopup="true" aria-expanded="false">&#x2699;&#xFE0E;</button>
+				</div>
 				<p id="meta"></p>
+				<div id="sections-menu" hidden></div>
 			</header>
-			<details class="advanced" id="map-settings">
-				<summary>Map settings</summary>
+			<section class="panel-section" id="map-settings">
+				<div class="section-head"><h2>Map settings</h2><button class="section-close" data-close="map-settings" title="Hide this section (the gear shows it again)">×</button></div>
 				<section class="controls">
 					<div class="row repo-row" id="repo-row" hidden>
 						<span>Solution</span>
@@ -46,16 +74,17 @@
 						</select>
 					</label>
 				</section>
-			</details>
+			</section>
 			<section id="problems-panel">
-				<div class="problems-head">
+				<div class="section-head problems-head">
 					<h2>Problems</h2>
-					<button id="find-problems" title="Scan the code again after you change it (about 30 s)">Rescan</button>
+					<button class="section-close" data-close="problems-panel" title="Hide this section (the gear shows it again)">×</button>
 				</div>
 				<p id="problems-status" class="muted"></p>
 				<div id="problem-list"></div>
 			</section>
-			<section class="controls">
+			<section class="controls panel-section" id="find-panel">
+				<div class="section-head"><h2>Find and hide</h2><button class="section-close" data-close="find-panel" title="Hide this section (the gear shows it again)">×</button></div>
 				<div class="search">
 					<input id="search" type="search" placeholder="Find a type, file or table" autocomplete="off">
 					<div id="search-results"></div>
@@ -67,8 +96,8 @@
 				</div>
 				<div id="hidden"></div>
 			</section>
-			<details class="advanced">
-				<summary>Check a part against rules</summary>
+			<section class="panel-section" id="rules-panel">
+				<div class="section-head"><h2>Check a part against rules</h2><button class="section-close" data-close="rules-panel" title="Hide this section (the gear shows it again)">×</button></div>
 				<section id="analyze">
 					<div id="scope" class="chips"></div>
 					<div class="buttons">
@@ -86,8 +115,11 @@
 					</div>
 					<div id="run-status" class="muted"></div>
 				</section>
-			</details>
-			<section id="details"></section>
+			</section>
+			<section class="panel-section" id="details-panel">
+				<div class="section-head"><h2>Selected bubble</h2><button class="section-close" data-close="details-panel" title="Hide this section (the gear shows it again)">×</button></div>
+				<div id="details"></div>
+			</section>
 		</aside>
 	</div>
 	<script>/*__D3__*/</script>

@@ -14,6 +14,8 @@ public class Node {
 	public string? File { get; set; }
 	public string? Detail { get; set; }
 	public bool Abstract { get; set; }
+	/// For an AI-contracted module's bubbles: module, contract or aiimpl.
+	public string? Zone { get; set; }
 
 	/// The module a node belongs to: its first two path segments, a project and a folder, such as Shop.Domain/Orders.
 	public string Module {
@@ -50,6 +52,8 @@ public class Graph {
 	/// The top-level folders of the map that hold code, in order, with the project each one is.
 	public List<(string Prefix, string Label)> Projects { get; }
 	public IEnumerable<Edge> Edges => _edges.Values;
+	/// Uses that an AI-contracted module forbids. The page draws them as rule lines.
+	public List<ContractBreak> Breaks { get; } = new();
 
 	public Graph(string name, IEnumerable<(string Prefix, string Label)> projects) {
 		Projects = projects.ToList();
@@ -127,6 +131,7 @@ public class Graph {
 				file = n.File,
 				detail = n.Detail,
 				@abstract = n.Abstract ? true : (bool?)null,
+				zone = n.Zone,
 			}),
 			edges = _edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Target).Select(e => new {
 				s = e.Source,
@@ -136,6 +141,7 @@ public class Graph {
 				via = e.Via.Count == 0 ? null : e.Via.ToArray(),
 				at = withEvidence && e.Samples.Count > 0 ? e.Samples.Select(s => new { file = s.File, line = s.Line, code = s.Code }) : null,
 			}),
+			breaks = Breaks.Count == 0 ? null : Breaks.Select(b => new { s = b.From, t = b.To, rule = b.Rule }),
 		};
 		return JsonSerializer.Serialize(payload, new JsonSerializerOptions {
 			PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

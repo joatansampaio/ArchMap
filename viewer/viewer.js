@@ -22,7 +22,11 @@
 		'long parameter list': '#e5b53a', 'deep inheritance': '#e5b53a',
 	};
 	const SEQUENTIAL = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
-	const kindOn = new Map(KINDS.map(k => [k.key, k.on]));
+	// Map settings (connections, detail, lines, colour) are kept in localStorage when you change them,
+	// so a reload keeps them. Changes the page makes itself, such as a problem's view, are not kept.
+	const SETTINGS_KEY = 'arch-map.settings';
+	const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+	const kindOn = new Map(KINDS.map(k => [k.key, saved.kinds?.[k.key] ?? k.on]));
 
 	// ---- hierarchy -------------------------------------------------------
 	const root = d3.stratify()
@@ -107,14 +111,37 @@
 		localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
 	}
 
+	// ---- undo ------------------------------------------------------------
+	// U undoes the last hide (not Ctrl+Z: Vivaldi takes that to reopen a closed tab).
+	// Hides are the only steps that can be undone: any other
+	// change to what is hidden clears the stack, so no other undo has to be worked out.
+	const undoStack = [];
+
+	function undo() {
+		const step = undoStack.pop();
+		if (step) {
+			step();
+		}
+	}
+
 	function hide(paths) {
-		for (const p of paths) {
+		const added = paths.filter(p => !hidden.has(p));
+		for (const p of added) {
 			hidden.add(p);
+		}
+		if (added.length > 0) {
+			undoStack.push(() => {
+				for (const p of added) {
+					hidden.delete(p);
+				}
+				changedHidden();
+			});
 		}
 		changedHidden();
 	}
 
 	function unhide(paths) {
+		undoStack.length = 0;
 		for (const p of paths) {
 			hidden.delete(p);
 		}
@@ -124,6 +151,7 @@
 	/// Shows only these bubbles (and what is inside them): everything else is hidden.
 	function showOnly(nodes) {
 		const keep = new Set(nodes.flatMap(n => n.path));
+		undoStack.length = 0;
 		hidden.clear();
 		for (const n of keep) {
 			for (const c of n.allChildren ?? []) {
@@ -206,15 +234,29 @@
 	// ---- state -----------------------------------------------------------
 	let focus = root;
 	let view = [root.x, root.y, root.r * 2];
-	let detail = 2;
+	let detail = saved.detail ?? 2;
 	let minLinks = 1;
 	const BUSY = 60;
-	let colorBy = 'project';
+	let colorBy = saved.colorBy ?? 'project';
+	function saveSettings() {
+		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ kinds: Object.fromEntries(kindOn), detail, minLinks, colorBy }));
+	}
 	let selected = null;
 	let flagged = new Set();
 	let analysisClass = new Map();
 	let analysisInfo = new Map();
-	let violations = [];
+	// Uses an AI-contracted module forbids (the same checks as the build's analyzer). They are drawn
+	// as rule lines all the time, next to whatever a problem or a rules run adds.
+	const CONTRACT_RULES = {
+		TMLY001: 'Type outside Contract and AiImpl',
+		TMLY002: 'AiImpl uses something outside its contract',
+		TMLY003: 'Code outside the module uses AiImpl',
+		TMLY004: 'Contract exposes an AiImpl type',
+	};
+	const contractBreaks = (data.breaks ?? []).map(b => ({ fromId: b.s, toId: b.t, rule: CONTRACT_RULES[b.rule] ?? b.rule }));
+	const hasContracts = data.nodes.some(n => n.zone);
+	let violations = [...contractBreaks];
+	kindCounts.set('violation', contractBreaks.length);
 	let shown = [];
 	let links = [];
 	let width = 0;
@@ -222,10 +264,22 @@
 
 	const gEdges = svg.append('g').attr('class', 'edges');
 	const gNodes = svg.append('g').attr('class', 'nodes');
+	// Stripes over an AiImpl bubble: the code agents may change.
+	const gZones = svg.append('g').attr('class', 'zones');
 	// Wide invisible copies of the lines, above the bubbles, so a line is easy to hover and click.
 	const gEdgeHits = svg.append('g').attr('class', 'edge-hits');
 	const gLabels = svg.append('g').attr('class', 'labels');
 	const defs = svg.append('defs');
+	defs.append('pattern')
+		.attr('id', 'ai-hatch')
+		.attr('patternUnits', 'userSpaceOnUse')
+		.attr('width', 8)
+		.attr('height', 8)
+		.attr('patternTransform', 'rotate(45)')
+		.append('rect')
+		.attr('width', 3)
+		.attr('height', 8)
+		.attr('class', 'ai-hatch-stripe');
 	for (const k of KINDS) {
 		defs.append('marker')
 			.attr('id', `arrow-${k.key}`)
@@ -385,7 +439,7 @@
 		gNodes.selectAll('circle.node')
 			.data(shown.filter(n => n.depth > 0), n => n.data.id)
 			.join('circle')
-			.attr('class', n => `node ${isDrawnAsLeaf(n) ? 'leaf' : 'group'}`)
+			.attr('class', n => `node ${isDrawnAsLeaf(n) ? 'leaf' : 'group'}${n.data.zone ? ` zone-${n.data.zone}` : ''}`)
 			.classed('selected', n => n === selected)
 			.classed('flagged', n => flagged.has(n.data.id))
 			.style('fill', fillOf)
@@ -420,10 +474,15 @@
 			.on('mousemove', moveTip)
 			.on('mouseleave', untrace);
 
+		gZones.selectAll('circle.ai-hatch')
+			.data(shown.filter(n => n.depth > 0 && n.data.zone === 'aiimpl'), n => n.data.id)
+			.join('circle')
+			.attr('class', 'ai-hatch');
+
 		gLabels.selectAll('text.label')
 			.data(shown.filter(n => n.depth > 0), n => n.data.id)
 			.join('text')
-			.attr('class', n => `label ${isDrawnAsLeaf(n) ? 'leaf' : 'group'}`);
+			.attr('class', n => `label ${isDrawnAsLeaf(n) ? 'leaf' : 'group'}${n.data.zone ? ` zone-${n.data.zone}` : ''}`);
 
 		renderCrumbs();
 		renderLegend();
@@ -440,6 +499,10 @@
 			.attr('cx', px)
 			.attr('cy', py)
 			.attr('r', n => n.r * k);
+		gZones.selectAll('circle.ai-hatch')
+			.attr('cx', px)
+			.attr('cy', py)
+			.attr('r', n => n.r * k);
 
 		gLabels.selectAll('text.label')
 			.attr('x', px)
@@ -450,7 +513,7 @@
 					return '';
 				}
 				const max = Math.max(3, Math.floor((r * (isDrawnAsLeaf(n) ? 1.9 : 1.4)) / 6.5));
-				const name = n.data.name;
+				const name = n.data.name + (ZONE_SUFFIX[n.data.zone] ?? '');
 				return name.length > max ? name.slice(0, max - 1) + '…' : name;
 			})
 			.style('display', n => (!isDrawnAsLeaf(n) && n.r * k > Math.min(width, height) * 0.9 ? 'none' : null));
@@ -625,9 +688,16 @@
 		});
 	}
 
+	const ZONE_SUFFIX = { module: ' · AI contract', contract: ' · people', aiimpl: ' · AI' };
+
 	function renderLegend() {
 		const el = document.getElementById('legend');
 		const items = [];
+		if (hasContracts) {
+			items.push('<div class="item"><span class="swatch zone-module"></span>AI-contracted module</div>');
+			items.push('<div class="item"><span class="swatch zone-contract"></span>Contract: people change it</div>');
+			items.push('<div class="item"><span class="swatch zone-aiimpl"></span>AiImpl: agents may change it</div>');
+		}
 		if (colorBy === 'project') {
 			for (const [key, label] of Object.entries(PROJECTS)) {
 				if (!root.children?.some(c => c.data.name === key)) {
@@ -656,9 +726,10 @@
 			const label = document.createElement('label');
 			const input = document.createElement('input');
 			input.type = 'checkbox';
-			input.checked = k.on;
+			input.checked = kindOn.get(k.key);
 			input.onchange = () => {
 				kindOn.set(k.key, input.checked);
+				saveSettings();
 				render();
 				renderDetails();
 			};
@@ -764,7 +835,7 @@
 		const el = document.getElementById('hidden');
 		el.replaceChildren();
 		if (hidden.size === 0) {
-			el.innerHTML = '<p class="muted">Right-click a bubble, or use Hide on the selected one, to take it off the map.</p>';
+			el.innerHTML = '<p class="muted">Right-click a bubble, or use Hide on the selected one, to take it off the map. U puts it back.</p>';
 			return;
 		}
 		const head = document.createElement('div');
@@ -870,25 +941,62 @@
 
 	document.getElementById('detail').oninput = e => {
 		detail = Number(e.target.value);
+		saveSettings();
 		syncControls();
 		render();
 	};
 	document.getElementById('min-links').oninput = e => {
 		minLinks = Number(e.target.value);
+		saveSettings();
 		syncControls();
 		render();
 	};
 	document.getElementById('color-by').onchange = e => {
 		colorBy = e.target.value;
+		saveSettings();
 		render();
 	};
 	document.getElementById('search').oninput = e => renderSearch(e.target.value);
 	svg.on('click', () => focus.parent && zoom(focus.parent));
+	// ---- shortcuts ---------------------------------------------------------
+	// Keys do nothing while you type in a field (sliders and checkboxes don't count).
+	// ? shows the list of them (#shortcuts): keep it in step with this handler.
+	const shortcuts = document.getElementById('shortcuts');
+	const showShortcuts = open => {
+		shortcuts.hidden = !open;
+	};
+	const typing = el => el.closest?.('textarea, select, [contenteditable], input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"])');
+	document.getElementById('hint').onclick = () => showShortcuts(true);
+	document.getElementById('shortcuts-close').onclick = () => showShortcuts(false);
+	shortcuts.onclick = e => {
+		if (e.target === shortcuts) {
+			showShortcuts(false);
+		}
+	};
 	window.addEventListener('keydown', e => {
-		if (e.key === 'Escape' && focus.parent) {
+		if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) {
+			return;
+		}
+		if (e.key === 'Escape' && !shortcuts.hidden) {
+			showShortcuts(false);
+		} else if (e.key === '?') {
+			e.preventDefault();
+			showShortcuts(shortcuts.hidden);
+		} else if (e.key === 'Escape' && focus.parent) {
 			zoom(focus.parent);
 		} else if (e.key === 'Escape' && problemView) {
 			leaveProblem();
+		} else if (e.shiftKey) {
+			return;
+		} else if (e.key.toLowerCase() === 'u') {
+			e.preventDefault();
+			undo();
+		} else if (e.key === '9') {
+			e.preventDefault();
+			detail = 4;
+			saveSettings();
+			syncControls();
+			render();
 		}
 	});
 	window.addEventListener('resize', resize);
@@ -1049,7 +1157,7 @@ rules:
 			analysisClass.set(u.id, u.class);
 			analysisInfo.set(u.id, { cls: `${u.class} module`, text: u.why });
 		}
-		violations = lastResult.rules.flatMap(r => r.violations.filter(v => v.fromId != null && v.toId != null).map(v => ({ ...v, rule: r.name })));
+		violations = [...contractBreaks, ...lastResult.rules.flatMap(r => r.violations.filter(v => v.fromId != null && v.toId != null).map(v => ({ ...v, rule: r.name })))];
 		const count = document.getElementById('count-violation');
 		if (count) {
 			count.textContent = fmt(violations.length);
@@ -1107,11 +1215,15 @@ rules:
 		const label = KINDS.find(k => k.key === l.kind).label;
 		lastLink = { line: l, label, detail: null, error: null };
 		resultsTab = 'link';
-		if (l.kind === 'violation' && problemView) {
-			const places = problemView.places.filter(x => x.fromId != null && isInside(byId.get(x.fromId), l.source) && isInside(byId.get(x.toId), l.target));
-			lastLink.detail = { total: places.length, items: [], meaning: problemView.title, places };
-			renderResults();
-			return;
+		if (l.kind === 'violation') {
+			// A problem's own lines, or else the AI contract breaks behind this line.
+			const from = problemView ? [problemView] : (lastProblems?.problems ?? []).filter(p => p.kind === 'ai-contract');
+			const places = from.flatMap(p => p.places).filter(x => x.fromId != null && x.toId != null && isInside(byId.get(x.fromId), l.source) && isInside(byId.get(x.toId), l.target));
+			if (problemView || places.length) {
+				lastLink.detail = { total: places.length, items: [], meaning: problemView ? problemView.title : 'Breaks an AI contract. The build fails on these.', places };
+				renderResults();
+				return;
+			}
 		}
 		renderResults();
 		if (!server) {
@@ -1301,12 +1413,13 @@ rules:
 
 	// ---- problems -------------------------------------------------------------
 	const KIND_LABELS = {
+		'ai-contract': ['Breaks an AI contract', 'AI-owned code reaches outside its contract, or other code reaches into it. The build fails on these.'],
 		'foreign-table-write': ['Writes another module\'s table', 'A table belongs to the module of its entity class. Writes from elsewhere skip its cache and audit rules.'],
 		'two-way': ['Modules that use each other', 'A few links go the wrong way. Remove them and the dependency is one-way again.'],
 		'shallow-module': ['Shallow modules', 'Many modules use many small entry points, so users depend on details.'],
 		'god-class': ['Classes that do too much', 'Large, complex classes that most changes in their area touch.'],
 	};
-	const openKinds = new Set(['foreign-table-write', 'two-way']);
+	const openKinds = new Set(['ai-contract', 'foreign-table-write', 'two-way']);
 	const openLows = new Set();
 	let problemMain = null;
 	let savedDetail = null;
@@ -1439,7 +1552,7 @@ rules:
 		history.replaceState(null, '', '#map');
 		problemView = null;
 		problemMain = null;
-		violations = [];
+		violations = [...contractBreaks];
 		detail = savedDetail ?? detail;
 		flagged = new Set();
 		lastLink = null;
@@ -1519,19 +1632,23 @@ rules:
 	}
 
 	function initAnalyze() {
-		document.getElementById('find-problems').onclick = async () => {
-			document.getElementById('problems-status').textContent = 'Scanning the code again (about 30 s)…';
+		const rescan = document.getElementById('rescan');
+		rescan.onclick = async () => {
+			rescan.disabled = true;
+			rescan.textContent = 'Scanning…';
 			try {
 				await api('/api/rescan', { method: 'POST' });
 				location.reload();
 			} catch (e) {
-				document.getElementById('problems-status').textContent = e.message;
+				rescan.disabled = false;
+				rescan.textContent = 'Rescan';
+				alert(e.message);
 			}
 		};
 		if (server) {
 			findProblems();
 		} else {
-			document.getElementById('find-problems').disabled = true;
+			rescan.hidden = true;
 			document.getElementById('problems-status').textContent = 'Start the tool with `pnpm serve` to find problems; this page only shows the map.';
 		}
 		renderScope();
@@ -1588,14 +1705,117 @@ rules:
 		return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 	}
 
+	// ---- panel sections ------------------------------------------------------
+	// The gear in the panel's header turns sections on and off. The choice is kept in
+	// localStorage, so a reload shows only the sections you want.
+	const SECTIONS = [
+		{ id: 'map-settings', label: 'Map settings' },
+		{ id: 'problems-panel', label: 'Problems' },
+		{ id: 'find-panel', label: 'Find and hide' },
+		{ id: 'rules-panel', label: 'Check a part against rules' },
+		{ id: 'details-panel', label: 'Selected bubble' },
+	];
+	const SECTIONS_KEY = 'arch-map.sections-off';
+	const FOLDED_KEY = 'arch-map.sections-folded';
+
+	// Each section's title has a chevron: clicking the title folds the section down to it.
+	// Folded sections are kept in localStorage too.
+	function initFolding() {
+		const folded = new Set(JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]'));
+		for (const s of SECTIONS) {
+			const section = document.getElementById(s.id);
+			const head = section.querySelector('.section-head');
+			const title = head.querySelector('h2');
+			const chevron = document.createElement('span');
+			chevron.className = 'chevron';
+			chevron.textContent = '▾';
+			title.prepend(chevron);
+			title.tabIndex = 0;
+			title.setAttribute('role', 'button');
+			const fold = on => {
+				section.classList.toggle('folded', on);
+				title.setAttribute('aria-expanded', String(!on));
+				title.title = on ? 'Show this section' : 'Fold this section';
+			};
+			fold(folded.has(s.id));
+			const toggle = () => {
+				if (folded.has(s.id)) {
+					folded.delete(s.id);
+				} else {
+					folded.add(s.id);
+				}
+				localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded]));
+				fold(folded.has(s.id));
+			};
+			title.onclick = toggle;
+			title.onkeydown = e => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					toggle();
+				}
+			};
+		}
+	}
+
+	function initSections() {
+		initFolding();
+		const off = new Set(JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '[]').map(id => (id === 'details' ? 'details-panel' : id)));
+		const btn = document.getElementById('sections-btn');
+		const menu = document.getElementById('sections-menu');
+		const apply = () => {
+			for (const s of SECTIONS) {
+				document.getElementById(s.id).classList.toggle('section-off', off.has(s.id));
+			}
+		};
+		menu.innerHTML = '<div class="sections-title">Show in this panel</div>' + SECTIONS.map(s =>
+			`<label><input type="checkbox" data-id="${s.id}" ${off.has(s.id) ? '' : 'checked'}> ${esc(s.label)}</label>`).join('');
+		const set = (id, on) => {
+			if (on) {
+				off.delete(id);
+			} else {
+				off.add(id);
+			}
+			localStorage.setItem(SECTIONS_KEY, JSON.stringify([...off]));
+			menu.querySelector(`input[data-id="${id}"]`).checked = on;
+			apply();
+		};
+		menu.onchange = e => set(e.target.dataset.id, e.target.checked);
+		// Each section's × is another way to uncheck its box.
+		for (const x of document.querySelectorAll('[data-close]')) {
+			x.onclick = () => set(x.dataset.close, false);
+		}
+		const show = open => {
+			menu.hidden = !open;
+			btn.setAttribute('aria-expanded', String(open));
+		};
+		btn.onclick = e => {
+			e.stopPropagation();
+			show(menu.hidden);
+		};
+		document.addEventListener('click', e => {
+			if (!menu.hidden && !menu.contains(e.target)) {
+				show(false);
+			}
+		});
+		document.addEventListener('keydown', e => {
+			if (e.key === 'Escape' && !menu.hidden) {
+				e.stopPropagation();
+				show(false);
+			}
+		});
+		apply();
+	}
+
 	document.getElementById('meta').textContent = `${fmt(data.nodes.length)} nodes · ${fmt(edges.length)} links · commit ${data.commit} · ${data.generatedUtc}`;
-	minLinks = 3;
+	minLinks = saved.minLinks ?? 3;
+	document.getElementById('color-by').value = colorBy;
 	renderKinds();
 	syncControls();
 	renderDetails();
 	renderHidden();
 	initAnalyze();
 	initRepo();
+	initSections();
 	resize();
 	render();
 })();

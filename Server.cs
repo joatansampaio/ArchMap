@@ -50,7 +50,7 @@ public static class Server {
 
 		app.MapGet("/", () => current == null
 			? Results.Content(File.ReadAllText(Path.Combine(toolDir, "viewer", "setup.html")), "text/html")
-			: Results.Content(current.Page.Replace("/*__SERVER__*/", "window.ARCH_SERVER = true;"), "text/html"));
+			: Results.Content(current.Page().Replace("/*__SERVER__*/", "window.ARCH_SERVER = true;"), "text/html"));
 
 		app.MapGet("/api/repo", () => Results.Ok(new { repo = current?.Root, candidates = current == null ? Config.Candidates() : [] }));
 

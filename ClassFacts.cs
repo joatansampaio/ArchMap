@@ -196,3 +196,10 @@ public record TableUse(Node From, string Table, bool Write, Evidence At, string?
 
 /// One use of a type, or of one of its members, from another type.
 public record MemberUse(Node From, Node Target, string Member, Evidence At);
+
+/// A use of a type that is not on the map (System, a package), by its full name, with the first place.
+public record OutsideUse(Node From, string Type, Evidence At);
+
+/// A type that shows in a class's surface: a public or protected signature, a base type or
+/// interface, a generic argument there, or a serialized property. Target is set when the type is on the map.
+public record Exposure(Node From, string Member, string Type, Node? Target, Evidence At);

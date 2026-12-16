@@ -28,6 +28,8 @@ public class Profile {
 	public List<SourceProject> Projects { get; init; } = new();
 	/// Test projects the scan leaves out, by name.
 	public List<string> SkippedTests { get; init; } = new();
+	/// Analyzers, source generators and other Roslyn components: they run in the build, not in the app.
+	public List<string> SkippedAnalyzers { get; init; } = new();
 	/// The projects whose modules the problem checks look at (the domain); the others only use them.
 	public string[] Main { get; init; } = [];
 	/// The API project, whose direct table writes the report flags. Null when there is none.
@@ -114,6 +116,25 @@ public class Profile {
 			|| Regex.IsMatch(text, @"Include=""(Microsoft\.NET\.Test\.Sdk|NUnit|xunit|xunit\.v3|MSTest\.TestFramework|MSTest)""", RegexOptions.IgnoreCase);
 	}
 
+	/// A Roslyn component: it says so (IsRoslynComponent), or another project of the solution loads it
+	/// as an analyzer (OutputItemType="Analyzer").
+	static HashSet<string> AnalyzerProjects(List<string> csprojs) {
+		var found = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var csproj in csprojs) {
+			var text = File.ReadAllText(csproj);
+			if (Regex.IsMatch(text, @"<IsRoslynComponent>\s*true", RegexOptions.IgnoreCase)) {
+				found.Add(Path.GetFullPath(csproj));
+			}
+			foreach (Match m in Regex.Matches(text, @"<ProjectReference\b[^>]*>", RegexOptions.IgnoreCase)) {
+				var include = Regex.Match(m.Value, @"Include=""([^""]+)""", RegexOptions.IgnoreCase);
+				if (include.Success && Regex.IsMatch(m.Value, @"OutputItemType=""Analyzer""", RegexOptions.IgnoreCase)) {
+					found.Add(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(csproj)!, include.Groups[1].Value.Replace('\\', '/'))));
+				}
+			}
+		}
+		return found;
+	}
+
 	/// The profile for a folder or solution file, or null with the reason. A profile file in
 	/// <data folder>/profiles/ whose "solution" names this solution file wins over the general one.
 	public static Profile? Load(string path, string dataDir, out string? error) {
@@ -131,10 +152,17 @@ public class Profile {
 
 		var projects = new List<SourceProject>();
 		var tests = new List<string>();
-		foreach (var csproj in ProjectPaths(solution)) {
+		var analyzers = new List<string>();
+		var paths = ProjectPaths(solution).ToList();
+		var analyzerPaths = AnalyzerProjects(paths);
+		foreach (var csproj in paths) {
 			var name = Path.GetFileNameWithoutExtension(csproj);
 			if (IsTestProject(csproj)) {
 				tests.Add(name);
+				continue;
+			}
+			if (analyzerPaths.Contains(Path.GetFullPath(csproj))) {
+				analyzers.Add(name);
 				continue;
 			}
 			var prefix = name;
@@ -156,6 +184,7 @@ public class Profile {
 			Solution = solution,
 			Projects = projects,
 			SkippedTests = tests,
+			SkippedAnalyzers = analyzers,
 			Main = main,
 			ApiPrefix = projects.Count > 1 ? api?.Prefix : null,
 		};

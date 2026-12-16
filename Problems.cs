@@ -32,6 +32,7 @@ public class ProblemList {
 /// The scan anyone can run with one button: the few checks that find real, explainable problems.
 public static class Problems {
 	public static readonly Dictionary<string, string> Kinds = new() {
+		[AiContract.Kind] = "Breaks an AI contract",
 		["foreign-table-write"] = "Writes another module's table",
 		["two-way"] = "Two modules use each other",
 		["shallow-module"] = "Shallow module",
@@ -41,7 +42,7 @@ public static class Problems {
 	static string[] SchemaWriters => Profile.Current.SchemaWriters;
 
 	public static ProblemList Find(Analyzer a) {
-		var all = new List<Problem>();
+		var all = new List<Problem>(a.Scan.ContractProblems);
 		all.AddRange(ForeignTableWrites(a));
 		all.AddRange(TwoWay(a));
 		var core = a.Run([.. Profile.Current.Main], null);

@@ -1,8 +1,10 @@
 # ArchMap
 
-ArchMap reads a C# solution and shows you where its design has gaps. It draws the code as a map of projects, folders and classes. Then it lists the problems it finds, and it shows each one on the map with the file and the line.
+ArchMap reads a C# solution and shows you where its design has gaps. It draws the code as a map of projects, namespaces and classes. Then it lists the problems it finds, and it shows each one on the map with the file and the line.
 
-It looks for four kinds of problem:
+It looks for five kinds of problem:
+
+- **Breaks an AI contract.** A class marked `[AiContractedModule]` splits its namespace into a `Contract` that people change and an `AiImpl` that agents may change. ArchMap checks the same four rules as the build's analyzer: every type is in Contract or AiImpl, AiImpl uses only what the module allows (`[AiImplMayUse]`), nothing outside the module uses AiImpl (`[AiImplMayBeUsedBy]` allows a class), and no AiImpl type shows in Contract's public signatures. Each break is a red line on the map, and the module's bubbles are ringed and striped.
 
 - **Writes to another module's table.** A table belongs to the module that holds its entity class. When other modules write it directly, they skip its rules, its cache and its audit fields.
 - **Modules that use each other.** Module A uses B a lot, but B also uses A in a few places. Those few links are usually the wrong way round, and they tie the two modules together.
@@ -69,7 +71,7 @@ A path covers everything inside it: `Shop.Domain/Billing` covers `Shop.Domain/Bi
 
 ## What ArchMap reads
 
-- **Projects:** every C# project in the solution. Each project is a top bubble on the map, and each folder in a project is a module. Test projects stay out.
+- **Projects:** every C# project in the solution. Each project is a top bubble on the map, and each namespace inside it is a module (without the project's root namespace). Test projects and analyzer projects (Roslyn components) stay out.
 - **Links between classes:** a class uses another class's type, method, constructor or properties.
 - **Messages:** sends through a bus or mediator (Wolverine, MediatR, MassTransit) to a `Handle` or `Consume` method, and Akka `Tell` and `Ask`.
 - **Tables:** `CREATE TABLE` in any `.sql` file, and the `DbSet` properties of Entity Framework. ArchMap finds reads and writes in Entity Framework calls, raw SQL text, NPoco and Dapper.
