@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>ArchMap: choose a solution</title>
+	<style>
+		:root {
+			color-scheme: light dark;
+			--bg: #f6f6f3;
+			--surface: #ffffff;
+			--text: #1d1d1b;
+			--muted: #6b6b66;
+			--border: #dcdcd6;
+			--accent: #8a6d00;
+			--error: #b3261e;
+		}
+
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--bg: #111111;
+				--surface: #191919;
+				--text: #ececea;
+				--muted: #9b9b96;
+				--border: #33332f;
+				--error: #f2a19b;
+			}
+		}
+
+		body {
+			margin: 0;
+			min-height: 100vh;
+			display: grid;
+			place-items: center;
+			background: var(--bg);
+			color: var(--text);
+			font: 14px/1.5 system-ui, sans-serif;
+		}
+
+		main {
+			width: min(560px, calc(100vw - 32px));
+			background: var(--surface);
+			border: 1px solid var(--border);
+			border-radius: 10px;
+			padding: 24px;
+		}
+
+		h1 {
+			margin: 0 0 4px;
+			font-size: 20px;
+		}
+
+		p {
+			margin: 0 0 14px;
+			color: var(--muted);
+		}
+
+		form {
+			display: flex;
+			gap: 8px;
+		}
+
+		input {
+			flex: 1;
+			font: inherit;
+			padding: 6px 10px;
+			border: 1px solid var(--border);
+			border-radius: 6px;
+			background: var(--bg);
+			color: var(--text);
+		}
+
+		button {
+			font: inherit;
+			padding: 6px 14px;
+			border-radius: 6px;
+			border: 1px solid var(--accent);
+			background: var(--accent);
+			color: #fff8dc;
+			cursor: pointer;
+		}
+
+		button:disabled {
+			opacity: 0.6;
+			cursor: default;
+		}
+
+		#found {
+			margin: 14px 0 0;
+			padding: 0;
+			list-style: none;
+		}
+
+		#found button {
+			background: transparent;
+			color: var(--text);
+			border-color: var(--border);
+			font-family: ui-monospace, monospace;
+			font-size: 12px;
+			margin: 0 6px 6px 0;
+		}
+
+		#status {
+			margin: 14px 0 0;
+		}
+
+		#status.error {
+			color: var(--error);
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<h1>Which solution?</h1>
+		<p>Choose a folder that holds a <code>.sln</code> or <code>.slnx</code> file, or the solution file itself. ArchMap remembers it, so you do this once. You can change it later in Map settings.</p>
+		<form id="form">
+			<input id="path" placeholder="~/src/MyApp" autocomplete="off" spellcheck="false" autofocus>
+			<button id="go">Scan</button>
+		</form>
+		<ul id="found"></ul>
+		<p id="status"></p>
+	</main>
+	<script>
+		const form = document.getElementById('form');
+		const input = document.getElementById('path');
+		const go = document.getElementById('go');
+		const status = document.getElementById('status');
+
+		fetch('/api/repo').then(r => r.json()).then(({ candidates }) => {
+			const list = document.getElementById('found');
+			if (!candidates?.length) {
+				return;
+			}
+			input.value = candidates[0];
+			list.insertAdjacentHTML('beforebegin', '<p style="margin:14px 0 6px">Found on this computer:</p>');
+			for (const c of candidates) {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.textContent = c;
+				b.onclick = () => (input.value = c);
+				const li = document.createElement('li');
+				li.style.display = 'inline';
+				li.append(b);
+				list.append(li);
+			}
+		});
+
+		form.onsubmit = async e => {
+			e.preventDefault();
+			go.disabled = true;
+			status.className = '';
+			status.textContent = 'Scanning the code. A large solution takes about 30 s…';
+			try {
+				const res = await fetch('/api/repo', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ path: input.value }),
+				});
+				const body = await res.json();
+				if (!res.ok) {
+					throw new Error(body.error ?? res.statusText);
+				}
+				location.reload();
+			} catch (err) {
+				status.className = 'error';
+				status.textContent = err.message;
+				go.disabled = false;
+			}
+		};
+	</script>
+</body>
+</html>

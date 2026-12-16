@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>__NAME__ architecture map</title>
+	<style>/*__CSS__*/</style>
+</head>
+<body>
+	<div id="app" class="viz-root">
+		<main id="stage">
+			<nav id="crumbs" aria-label="Zoom path"></nav>
+			<svg id="map" role="img" aria-label="Zoomable map of __NAME__ modules and the connections between them"></svg>
+			<div id="tooltip" hidden></div>
+			<div id="problem-banner" hidden></div>
+			<div id="legend"></div>
+			<section id="results" hidden>
+				<nav id="results-tabs"></nav>
+				<button id="results-close" title="Close">×</button>
+				<div id="results-body"></div>
+			</section>
+			<p id="hint">Scroll to zoom · drag to pan · click a bubble to zoom to it · click empty space or press Esc to zoom out · right-click to hide · ctrl-click to pick · hover to trace connections</p>
+		</main>
+		<aside id="panel">
+			<header>
+				<h1>__NAME__ architecture map</h1>
+				<p id="meta"></p>
+			</header>
+			<details class="advanced" id="map-settings">
+				<summary>Map settings</summary>
+				<section class="controls">
+					<div class="row repo-row" id="repo-row" hidden>
+						<span>Solution</span>
+						<code id="repo-path"></code>
+						<button id="repo-change" title="Scan another solution, checkout or worktree; ArchMap remembers it">Change</button>
+					</div>
+					<fieldset id="edge-kinds">
+						<legend>Connections</legend>
+					</fieldset>
+					<label class="row">Detail <input id="detail" type="range" min="1" max="4" value="2"> <output id="detail-out"></output></label>
+					<label class="row">Hide lines under (busy map only) <input id="min-links" type="range" min="1" max="40" value="1"> <output id="min-links-out"></output></label>
+					<label class="row">Colour
+						<select id="color-by">
+							<option value="project">by project</option>
+							<option value="analysis">by last analysis (deep, shallow, god class…)</option>
+						</select>
+					</label>
+				</section>
+			</details>
+			<section id="problems-panel">
+				<div class="problems-head">
+					<h2>Problems</h2>
+					<button id="find-problems" title="Scan the code again after you change it (about 30 s)">Rescan</button>
+				</div>
+				<p id="problems-status" class="muted"></p>
+				<div id="problem-list"></div>
+			</section>
+			<section class="controls">
+				<div class="search">
+					<input id="search" type="search" placeholder="Find a type, file or table" autocomplete="off">
+					<div id="search-results"></div>
+				</div>
+				<div class="only">
+					<input id="only" type="text" placeholder="Show only… e.g. Orders, Billing, Shipping ↵" autocomplete="off">
+					<button id="only-picked" hidden></button>
+					<div id="only-msg" class="muted"></div>
+				</div>
+				<div id="hidden"></div>
+			</section>
+			<details class="advanced">
+				<summary>Check a part against rules</summary>
+				<section id="analyze">
+					<div id="scope" class="chips"></div>
+					<div class="buttons">
+						<button id="scope-picked" title="Use the Ctrl-clicked bubbles, or the selected one">Use picked</button>
+					</div>
+					<div class="buttons">
+						<select id="rules-file" title="Rules files in rules/"></select>
+						<button id="rules-new" title="Start from a template">New</button>
+						<button id="rules-save">Save</button>
+					</div>
+					<textarea id="rules" spellcheck="false" placeholder="Rules for the scope (optional). Press New for a template."></textarea>
+					<div class="buttons">
+						<button id="run" class="primary">Run</button>
+						<button id="ask-ai" title="Claude Code reads the cited code and judges each finding">Ask AI</button>
+					</div>
+					<div id="run-status" class="muted"></div>
+				</section>
+			</details>
+			<section id="details"></section>
+		</aside>
+	</div>
+	<script>/*__D3__*/</script>
+	<script>/*__GRAPH__*/ /*__SERVER__*/</script>
+	<script>/*__JS__*/</script>
+</body>
+</html>

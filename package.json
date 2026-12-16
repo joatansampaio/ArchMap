@@ -1,0 +1,12 @@
+{
+	"name": "archmap",
+	"private": true,
+	"description": "Find architecture gaps, shallow modules and OOP problems in a C# solution",
+	"scripts": {
+		"map": "dotnet run --project . -c Release --",
+		"serve": "dotnet run --project . -c Release -- serve"
+	},
+	"dependencies": {
+		"d3": "7.9.0"
+	}
+}
